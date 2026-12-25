@@ -1,4 +1,4 @@
--- 【平板終極撞飛腳本 v6.2】Noclip + 極速旋轉 + 目標環繞/撞飛（大範圍版）
+-- 【平板終極撞飛腳本 v6.3】Noclip + 極速旋轉 + 目標環繞/撞飛（防自傷修正版）
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
@@ -35,8 +35,10 @@ local rangeModeTrigger = true
 
 -- 環繞 / 撞飛目標系統
 local partActionMode = "關閉" -- "關閉" | "繞圈" | "撞飛"
-local orbitRadius = 12
+local orbitRadius = 20 -- 安全預設半徑
 local orbitParts = {}
+local partAngles = {}
+local currentOrbitPhase = 0
 local lastOrbitScan = 0
 local targetNameInput = ""
 local currentTargetPlayer = nil
@@ -126,6 +128,13 @@ local function scanPartsForTarget(hrpPos, targetPos)
         end
     end
 
+    -- 清理已不在範圍內的舊角度記錄
+    for part, _ in pairs(partAngles) do
+        if not seen[part] or not part.Parent then
+            partAngles[part] = nil
+        end
+    end
+
     return result
 end
 
@@ -140,7 +149,6 @@ end
 local function findTargetPlayer(rawInput, isCrashMode)
     local query = string.gsub(rawInput or "", "^%s*(.-)%s*$", "%1")
 
-    -- 無輸入時的預設行為
     if query == "" then
         if not isCrashMode then
             return player, nil
@@ -163,7 +171,6 @@ local function findTargetPlayer(rawInput, isCrashMode)
         end
     end
 
-    -- 比對用戶名稱或顯示名稱前幾個字
     local lowerQuery = string.lower(query)
     local qLen = #lowerQuery
     local matches = {}
@@ -195,7 +202,7 @@ end
 -- ================== 環繞 / 撞飛目標循環 ==================
 local updateStatusLabel = function() end
 
-RunService.Heartbeat:Connect(function()
+RunService.Heartbeat:Connect(function(dt)
     if partActionMode == "關閉" then return end
 
     local char = player.Character
@@ -209,14 +216,19 @@ RunService.Heartbeat:Connect(function()
             local nextTarget, err = findTargetPlayer("", true)
             if nextTarget then
                 currentTargetPlayer = nextTarget
+                partAngles = {}
                 updateStatusLabel("☄️ 撞飛目標：" .. currentTargetPlayer.DisplayName, Color3.fromRGB(255, 160, 100))
             else
                 partActionMode = "關閉"
+                orbitParts = {}
+                partAngles = {}
                 updateStatusLabel(err or "沒有目標", Color3.fromRGB(255, 100, 100))
                 return
             end
         else
             partActionMode = "關閉"
+            orbitParts = {}
+            partAngles = {}
             updateStatusLabel("目標玩家已離開", Color3.fromRGB(255, 100, 100))
             return
         end
@@ -232,30 +244,66 @@ RunService.Heartbeat:Connect(function()
         orbitParts = scanPartsForTarget(hrp.Position, targetHrp.Position)
     end
 
-    local count = math.min(#orbitParts, 40)
-    -- 半徑越大自動微調角速度，確保大圈也能穩定跟上
     local angularSpeed = math.clamp(45 / math.max(orbitRadius, 1), 0.8, 2.5)
+    currentOrbitPhase = currentOrbitPhase + dt * angularSpeed
 
+    -- 安全保護距離（避免物品穿過自己身體）
+    local selfSafeDist = (currentTargetPlayer == player)
+        and math.min(orbitRadius * 0.7, 14)
+        or 8
+
+    local count = math.min(#orbitParts, 40)
     for i = 1, count do
         local part = orbitParts[i]
         if part and part.Parent and not part.Anchored then
             if partActionMode == "繞圈" then
-                local angle = now * angularSpeed + (i / count) * math.pi * 2
-                local targetPos = targetHrp.Position + Vector3.new(
-                    math.cos(angle) * orbitRadius,
-                    2,
-                    math.sin(angle) * orbitRadius
-                )
-                local velocity = (targetPos - part.Position) * 8
-                if velocity.Magnitude > 200 then
-                    velocity = velocity.Unit * 200
+                -- 若尚未記錄該物品角度，用它目前相對於目標的角度切入，絕不橫穿圓心
+                if not partAngles[part] then
+                    local offset = part.Position - targetHrp.Position
+                    local initAngle = (Vector2.new(offset.X, offset.Z).Magnitude > 0.1)
+                        and math.atan2(offset.Z, offset.X)
+                        or (i * 0.5)
+                    partAngles[part] = initAngle - currentOrbitPhase
                 end
-                part.AssemblyLinearVelocity = velocity
+
+                local distToSelfXZ = Vector3.new(part.Position.X - hrp.Position.X, 0, part.Position.Z - hrp.Position.Z).Magnitude
+                local distToSelf3D = (part.Position - hrp.Position).Magnitude
+
+                -- 防撞保護：靠自己太近時，先沿徑向＋切線推出去
+                if distToSelf3D < selfSafeDist and distToSelfXZ < selfSafeDist then
+                    local awayXZ = Vector3.new(part.Position.X - hrp.Position.X, 0, part.Position.Z - hrp.Position.Z)
+                    local radialDir = (awayXZ.Magnitude > 0.1) and awayXZ.Unit or hrp.CFrame.RightVector
+                    local tangentDir = Vector3.new(-radialDir.Z, 0, radialDir.X)
+                    part.AssemblyLinearVelocity = radialDir * 85 + tangentDir * 40 + Vector3.new(0, 18, 0)
+                else
+                    local angle = currentOrbitPhase + partAngles[part]
+                    local targetPos = targetHrp.Position + Vector3.new(
+                        math.cos(angle) * orbitRadius,
+                        2.5,
+                        math.sin(angle) * orbitRadius
+                    )
+                    local velocity = (targetPos - part.Position) * 8
+                    if velocity.Magnitude > 200 then
+                        velocity = velocity.Unit * 200
+                    end
+                    part.AssemblyLinearVelocity = velocity
+                end
+
             elseif partActionMode == "撞飛" then
                 local diff = targetHrp.Position - part.Position
                 if diff.Magnitude > 0.1 then
+                    local dir = diff.Unit
                     local speed = math.clamp(diff.Magnitude * 12, 120, 220)
-                    part.AssemblyLinearVelocity = diff.Unit * speed
+
+                    -- 若物件在自己附近且飛行方向剛好正對自己，稍微向上抬高繞過頭頂
+                    local toSelf = hrp.Position - part.Position
+                    if currentTargetPlayer ~= player and toSelf.Magnitude < 14 and toSelf.Magnitude > 0.1 then
+                        if dir:Dot(toSelf.Unit) > 0.75 then
+                            dir = (dir + Vector3.new(0, 0.85, 0)).Unit
+                        end
+                    end
+
+                    part.AssemblyLinearVelocity = dir * speed
                 end
             end
         end
@@ -511,7 +559,7 @@ local function createGUI()
     title.TextColor3 = Color3.fromRGB(255, 255, 255)
     title.Font = Enum.Font.GothamBold
     title.TextSize = 15
-    title.Text = "🚀 撞飛 v6.2"
+    title.Text = "🚀 撞飛 v6.3"
     title.TextXAlignment = Enum.TextXAlignment.Left
     title.Parent = titleBar
 
@@ -754,6 +802,8 @@ local function createGUI()
         if partActionMode == modeName then
             partActionMode = "關閉"
             currentTargetPlayer = nil
+            orbitParts = {}
+            partAngles = {}
             refreshPartActionUI()
             updateStatusLabel("狀態：已關閉", Color3.fromRGB(170, 170, 190))
             return
@@ -766,6 +816,8 @@ local function createGUI()
         if not target then
             partActionMode = "關閉"
             currentTargetPlayer = nil
+            orbitParts = {}
+            partAngles = {}
             refreshPartActionUI()
             updateStatusLabel(err, Color3.fromRGB(255, 110, 110))
             sendNotify("⚠️ 無法鎖定目標", err, 5)
@@ -774,6 +826,7 @@ local function createGUI()
 
         currentTargetPlayer = target
         partActionMode = modeName
+        partAngles = {}
         lastOrbitScan = 0
         refreshPartActionUI()
 
@@ -853,6 +906,8 @@ local function createGUI()
         ENABLED = false
         partActionMode = "關閉"
         currentTargetPlayer = nil
+        orbitParts = {}
+        partAngles = {}
         for part, _ in pairs(highlights) do
             removeHighlight(part)
         end
@@ -973,7 +1028,7 @@ end)
 
 -- ================== 載入提示 ==================
 sendNotify(
-    "🚀 撞飛腳本 v6.2",
-    "✅ 繞圈半徑上限已提升至 200\n🪐 搜尋範圍至少 100 格\n🔍 支援前綴搜人與重複提示",
+    "🚀 撞飛腳本 v6.3",
+    "✅ 預設安全半徑：20\n🛡️ 新增防穿心與近距離排斥保護\n🪐 繞圈／☄️ 撞飛目標皆可使用",
     6
 )
