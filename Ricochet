@@ -1,4 +1,4 @@
--- 【平板終極撞飛腳本 v5.9】Noclip + 極速旋轉模式
+-- 【平板終極撞飛腳本 v6.0】Noclip + 極速旋轉模式
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
@@ -36,6 +36,9 @@ local rangeModeTrigger = true
 local function canBeFlung(part)
     if not part:IsA("BasePart") then return false end
     if part.Anchored then return false end
+    -- 焊接在錨定物件上的零件也推不動
+    local root = part.AssemblyRootPart
+    if root and root.Anchored then return false end
     if not part.Parent then return false end
     
     -- 過濾玩家角色
@@ -74,6 +77,49 @@ local function canBeFlung(part)
     return true
 end
 
+-- ================== 範圍搜尋 ==================
+local function getPartsAround(position, radius)
+    local params = OverlapParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {player.Character}
+    local found = {}
+    for _, part in ipairs(Workspace:GetPartBoundsInRadius(position, radius, params)) do
+        if canBeFlung(part) then table.insert(found, part) end
+    end
+    return found
+end
+
+-- ================== 環繞自己 ==================
+local orbiting = false
+local orbitRadius = 12
+local orbitParts = {}
+local lastOrbitScan = 0
+
+RunService.Heartbeat:Connect(function()
+    if not orbiting then return end
+    local char = player.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    local now = tick()
+    if now - lastOrbitScan >= 1 then
+        lastOrbitScan = now
+        orbitParts = getPartsAround(hrp.Position, 60)
+    end
+
+    local count = math.min(#orbitParts, 40)
+    for i = 1, count do
+        local part = orbitParts[i]
+        if part.Parent and not part.Anchored then
+            local angle = now * 2 + (i / count) * math.pi * 2
+            local target = hrp.Position + Vector3.new(math.cos(angle) * orbitRadius, 2, math.sin(angle) * orbitRadius)
+            local velocity = (target - part.Position) * 8
+            if velocity.Magnitude > 60 then velocity = velocity.Unit * 60 end
+            part.AssemblyLinearVelocity = velocity
+        end
+    end
+end)
+
 -- ================== 高亮系統 ==================
 local function createHighlight(part)
     if highlights[part] then return end
@@ -103,24 +149,12 @@ local function scanUnanchoredParts()
     
     local playerPos = hrp.Position
     
-    local region = Region3.new(
-        playerPos - Vector3.new(SCAN_RADIUS, SCAN_RADIUS, SCAN_RADIUS),
-        playerPos + Vector3.new(SCAN_RADIUS, SCAN_RADIUS, SCAN_RADIUS)
-    )
-    region = region:ExpandToGrid(4)
-    
-    local parts = Workspace:FindPartsInRegion3(region, char, 100)
     local candidates = {}
-    
-    for _, obj in ipairs(parts) do
-        if canBeFlung(obj) then
-            local distance = (obj.Position - playerPos).Magnitude
-            if distance <= SCAN_RADIUS then
-                table.insert(candidates, {part = obj, distance = distance})
-            end
-        end
+
+    for _, obj in ipairs(getPartsAround(playerPos, SCAN_RADIUS)) do
+        table.insert(candidates, {part = obj, distance = (obj.Position - playerPos).Magnitude})
     end
-    
+
     table.sort(candidates, function(a, b)
         return a.distance < b.distance
     end)
@@ -170,25 +204,17 @@ local function explosionFlingAroundPlayer()
     local flingCount = 0
     local maxFlings = 20
     
-    local region = Region3.new(
-        playerPos - Vector3.new(EXPLOSION_RADIUS, EXPLOSION_RADIUS, EXPLOSION_RADIUS),
-        playerPos + Vector3.new(EXPLOSION_RADIUS, EXPLOSION_RADIUS, EXPLOSION_RADIUS)
-    )
-    region = region:ExpandToGrid(4)
-    
-    local parts = Workspace:FindPartsInRegion3(region, char, 100)
-    
-    for _, obj in ipairs(parts) do
+    for _, obj in ipairs(getPartsAround(playerPos, EXPLOSION_RADIUS)) do
         if flingCount >= maxFlings then break end
         
         if canBeFlung(obj) then
             local distance = (obj.Position - playerPos).Magnitude
             
-            if distance <= EXPLOSION_RADIUS then
+            do
                 local lastFling = flingCooldowns[obj] or 0
                 if now - lastFling >= 0.5 then
                     local direction = (obj.Position - playerPos).Unit
-                    local force = (1 - distance / EXPLOSION_RADIUS) * FLY_POWER
+                    local force = math.max(1 - distance / EXPLOSION_RADIUS, 0.3) * FLY_POWER
                     
                     obj:ApplyImpulse(
                         direction * force * obj.AssemblyMass + 
@@ -328,7 +354,7 @@ end)
     sg.Parent = player:WaitForChild("PlayerGui")
 
     local mainFrame = Instance.new("Frame")
-    mainFrame.Size = UDim2.new(0, 200, 0, 370)
+    mainFrame.Size = UDim2.new(0, 200, 0, 357)
     mainFrame.Position = UDim2.new(0, 15, 0, 15)
     mainFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
     mainFrame.BorderSizePixel = 0
@@ -360,7 +386,7 @@ end)
     title.TextColor3 = Color3.fromRGB(255, 255, 255)
     title.Font = Enum.Font.GothamBold
     title.TextSize = 16
-    title.Text = "🚀 撞飛 v5.9"
+    title.Text = "🚀 撞飛 v6.0"
     title.TextXAlignment = Enum.TextXAlignment.Left
     title.Parent = titleBar
 
@@ -401,7 +427,7 @@ end)
     contentFrame.Parent = mainFrame
 
     local btnMain = Instance.new("TextButton")
-    btnMain.Size = UDim2.new(1, -16, 0, 55)
+    btnMain.Size = UDim2.new(1, -16, 0, 45)
     btnMain.Position = UDim2.new(0, 8, 0, 8)
     btnMain.BackgroundColor3 = Color3.fromRGB(220, 50, 80)
     btnMain.TextColor3 = Color3.new(1,1,1)
@@ -424,8 +450,8 @@ end)
     btnMainGradient.Parent = btnMain
 
     local btnMode = Instance.new("TextButton")
-    btnMode.Size = UDim2.new(1, -16, 0, 45)
-    btnMode.Position = UDim2.new(0, 8, 0, 70)
+    btnMode.Size = UDim2.new(1, -16, 0, 40)
+    btnMode.Position = UDim2.new(0, 8, 0, 58)
     btnMode.BackgroundColor3 = Color3.fromRGB(70, 130, 255)
     btnMode.TextColor3 = Color3.new(1,1,1)
     btnMode.Font = Enum.Font.GothamBold
@@ -518,9 +544,44 @@ end)
         end)
     end
 
-    createSlider(UDim2.new(0, 8, 0, 123), "⚡ 橫向：", Color3.fromRGB(0, 255, 150), 1000, 50000, 16000, "FLY_POWER")
-    createSlider(UDim2.new(0, 8, 0, 186), "⬆️ 垂直：", Color3.fromRGB(255, 200, 50), 0, 20000, 6000, "UP_POWER")
-    createSlider(UDim2.new(0, 8, 0, 249), "💥 範圍：", Color3.fromRGB(255, 100, 200), 5, 100, 15, "EXPLOSION_RADIUS")
+    createSlider(UDim2.new(0, 8, 0, 103), "⚡ 橫向：", Color3.fromRGB(0, 255, 150), 1000, 50000, 16000, "FLY_POWER")
+    createSlider(UDim2.new(0, 8, 0, 160), "⬆️ 垂直：", Color3.fromRGB(255, 200, 50), 0, 20000, 6000, "UP_POWER")
+    createSlider(UDim2.new(0, 8, 0, 217), "💥 範圍：", Color3.fromRGB(255, 100, 200), 5, 100, 15, "EXPLOSION_RADIUS")
+
+    local btnOrbit = Instance.new("TextButton")
+    btnOrbit.Size = UDim2.new(0, 120, 0, 32)
+    btnOrbit.Position = UDim2.new(0, 8, 0, 275)
+    btnOrbit.BackgroundColor3 = Color3.fromRGB(70, 70, 90)
+    btnOrbit.TextColor3 = Color3.new(1, 1, 1)
+    btnOrbit.Font = Enum.Font.GothamBold
+    btnOrbit.TextSize = 14
+    btnOrbit.Text = "🪐 環繞：關"
+    btnOrbit.Parent = contentFrame
+    Instance.new("UICorner", btnOrbit).CornerRadius = UDim.new(0, 8)
+
+    local radiusBox = Instance.new("TextBox")
+    radiusBox.Size = UDim2.new(0, 58, 0, 32)
+    radiusBox.Position = UDim2.new(0, 134, 0, 275)
+    radiusBox.BackgroundColor3 = Color3.fromRGB(40, 40, 50)
+    radiusBox.TextColor3 = Color3.new(1, 1, 1)
+    radiusBox.Font = Enum.Font.Gotham
+    radiusBox.TextSize = 14
+    radiusBox.PlaceholderText = "半徑"
+    radiusBox.Text = tostring(orbitRadius)
+    radiusBox.ClearTextOnFocus = false
+    radiusBox.Parent = contentFrame
+    Instance.new("UICorner", radiusBox).CornerRadius = UDim.new(0, 8)
+
+    radiusBox.FocusLost:Connect(function()
+        orbitRadius = math.clamp(tonumber(radiusBox.Text) or orbitRadius, 5, 50)
+        radiusBox.Text = tostring(orbitRadius)
+    end)
+
+    btnOrbit.MouseButton1Click:Connect(function()
+        orbiting = not orbiting
+        lastOrbitScan = 0
+        btnOrbit.Text = orbiting and "🪐 環繞：開" or "🪐 環繞：關"
+    end)
 
     -- ================== 拖拽功能 ==================
     local dragging = false
@@ -565,6 +626,7 @@ end)
     -- ================== 按鈕功能 ==================
     btnClose.MouseButton1Click:Connect(function()
         ENABLED = false
+        orbiting = false
         for part, _ in pairs(highlights) do
             removeHighlight(part)
         end
@@ -587,7 +649,7 @@ end)
             contentFrame.Visible = false
         else
             mainFrame:TweenSize(
-                UDim2.new(0, 200, 0, 370),
+                UDim2.new(0, 200, 0, 357),
                 Enum.EasingDirection.Out,
                 Enum.EasingStyle.Quad,
                 0.3,
@@ -685,7 +747,7 @@ end)
 
 -- ================== 載入提示 ==================
 game.StarterGui:SetCore("SendNotification", {
-    Title = "🚀 撞飛腳本 v5.9";
+    Title = "🚀 撞飛腳本 v6.0";
     Text = "✅ 觸碰模式：IY標準極速旋轉\n🌪️ Noclip穿牆 + 20000旋轉速度\n💥 變成終極破壞球！";
     Duration = 6;
 })
